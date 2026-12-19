@@ -1,0 +1,25 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm run check && npm test
+      - name: Boot the packed runtime and recover a failed generation
+        run: |
+          npm install --prefix "$RUNNER_TEMP/host" --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
+          DSH_BIN="$RUNNER_TEMP/host/node_modules/@deepseek-ai/dsh/lib/bin.js" node scripts/stock-host.mjs
