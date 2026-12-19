@@ -6,6 +6,8 @@
 
 代码边界保持为“一个 Toolkit 仓库、多个稳定模块”：`profile-pack` 只负责格式、内容摘要、签名和组合检查；`pack-authoring` 只负责作者清单；`license` 只负责 SPDX 事实；`pack-instances` 只负责命名实例；CLI 只是调用这些模块和既有 Runtime/官方 DSH 操作的薄层。Hub 不 import Runtime 源码，双方只交换带版本的 JSON Schema、Registry 快照 ID、锁包和签名结果。等第三方确实需要独立依赖时，可以原样发布这些子路径或拆成 `pack-core` 包，不需要改 Pack 格式或 CLI。
 
+在 DSH 0.3.0-rc.4 上可运行 `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.3 --ignore-scripts` 安装预览版。
+
 ## DSH 兼容性
 
 此预览版适配 DSH `0.3.0-rc.4`。联测时请使用 DSH 支持的 Node 版本，确保插件管理器能通过 PATH 找到 pnpm 10.12.3。先运行 `npm run check && npm test`，再运行 `DSH_BIN=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js node scripts/stock-host.mjs`。测试在临时配置中安装打包产物，启动仅监听本机的原版 Web，等待插件自行确认启动成功，再验证卸载后未确认启动时的回滚。默认仓库接入仍为引导模式。
