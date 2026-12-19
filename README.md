@@ -6,6 +6,12 @@ The source repository is public. The `@ohmydsh/runtime` package is configured fo
 
 The code boundary is one Toolkit repository with stable modules: `profile-pack` owns format, digest, signing, and composition checks; `pack-authoring` owns author manifests; `license` owns SPDX facts; `pack-instances` owns named installations; the CLI is a thin caller over those modules and existing Runtime/official DSH operations. The Hub never imports Runtime source. They exchange only versioned JSON Schemas, Registry snapshot IDs, locked packs, and signature results. These subpaths can later be published or moved into a `pack-core` package without changing the Pack format or CLI.
 
+## DSH compatibility
+
+This preview targets DSH `0.3.0-rc.4`. Use a Node version supported by DSH and put pnpm 10.12.3 on PATH for the plugin manager. Run `npm run check && npm test`, then `DSH_BIN=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js node scripts/stock-host.mjs`. The test packs Runtime, starts stock Web on loopback in a disposable profile, waits for the plugin to confirm readiness and verifies rollback after an unconfirmed removal. The default repository integration remains guided.
+
+[DSH compatibility](https://github.com/omdsh-dev/omdsh-runtime/actions/workflows/compatibility.yml) runs daily at 03:37 UTC and on manual dispatch. Run `node scripts/check-compatibility.mjs` locally for the same read-only report. It compares npm latest and next with seven main revisions, their DSH pins and the push CI results for those commits. A new tag, drift, missing evidence or a pending or unsuccessful run needs review. For a new host, inspect the affected APIs, update the relevant pins and run the project tests before merging. Rerun the report once main CI completes. It never installs candidate versions, changes branches or publishes packages. Results cover source builds. They do not certify published archives or human accessibility.
+
 ## Portable Profile Packs
 
 `omdsh-profile-pack/v1` is a small, reviewable JSON distribution format. It records exact Registry project and Release IDs, author-owned sources pinned to full Git commits, the Registry snapshot, the observed `@deepseek-ai/dsh` version, and one Agent Preset. It does not copy plugin payloads, credentials, sessions, environment files, or absolute local paths.
