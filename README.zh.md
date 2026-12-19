@@ -8,7 +8,7 @@
 
 ## DSH 兼容性
 
-此预览版适配 DSH `0.3.0-rc.4`。联测时请使用 DSH 支持的 Node 版本。先运行 `npm run check && npm test`，再运行 `DSH_BIN=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js node scripts/stock-host.mjs`。测试在临时配置中安装打包产物，启动仅监听本机的原版 Web，等待插件自行确认启动成功，再验证卸载后未确认启动时的回滚。默认仓库接入仍为引导模式。
+此预览版适配 DSH `0.3.0-rc.4`。联测时请使用 DSH 支持的 Node 版本，确保插件管理器能通过 PATH 找到 pnpm 10.12.3。先运行 `npm run check && npm test`，再运行 `DSH_BIN=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js node scripts/stock-host.mjs`。测试在临时配置中安装打包产物，启动仅监听本机的原版 Web，等待插件自行确认启动成功，再验证卸载后未确认启动时的回滚。默认仓库接入仍为引导模式。
 
 [兼容性检查](https://github.com/omdsh-dev/omdsh-runtime/actions/workflows/compatibility.yml)计划每天北京时间 11 点 37 分运行一次，也可手动触发。本地运行 `node scripts/check-compatibility.mjs` 可得到相同的只读报告。它核对 npm 的 latest、next 与七个仓库主分支的 DSH 版本声明，并检查对应提交的推送 CI 结果。新版本、依赖不一致、证据缺失或 CI 未通过都会提示复核。遇到新版本，先检查相关接口、更新依赖并运行各项目测试，合并且主分支 CI 通过后再复查。检查不会安装新版本、修改分支或发布包。结果只覆盖源码构建，已分发的旧包和真人无障碍体验需另行验证。
 
