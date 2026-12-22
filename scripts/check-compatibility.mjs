@@ -20,33 +20,90 @@ function exact(value) {
   return value
 }
 
+// SemVer 2.0 precedence. DSH evaluates engines.dsh with includePrerelease, so plain
+// ordering is enough for the bounded ranges accepted below.
+export function compare(a, b) {
+  const [coreA, preA] = split(a)
+  const [coreB, preB] = split(b)
+  for (let i = 0; i < 3; i++) if (coreA[i] !== coreB[i]) return coreA[i] < coreB[i] ? -1 : 1
+  if (!preA.length || !preB.length) return preA.length === preB.length ? 0 : preA.length ? -1 : 1
+  for (let i = 0; i < Math.max(preA.length, preB.length); i++) {
+    if (preA[i] === undefined) return -1
+    if (preB[i] === undefined) return 1
+    if (preA[i] === preB[i]) continue
+    const numA = /^\d+$/.test(preA[i])
+    const numB = /^\d+$/.test(preB[i])
+    if (numA && numB) return Number(preA[i]) < Number(preB[i]) ? -1 : 1
+    if (numA !== numB) return numA ? -1 : 1
+    return preA[i] < preB[i] ? -1 : 1
+  }
+  return 0
+}
+
+function split(version) {
+  const [core, pre = ''] = exact(version).split(/-(.*)/s)
+  return [core.split('.').map(Number), pre ? pre.split('.') : []]
+}
+
+/**
+ * A declared DSH range: an exact version, or a bounded ">=A <B" / ">=A <=B".
+ * Open-ended and caret ranges are rejected on purpose: a plugin declares only a span
+ * it is prepared to stand behind.
+ */
+export function declared(value) {
+  if (typeof value !== 'string') throw new Error('missing or invalid DSH range')
+  const parts = value.trim().split(/\s+/)
+  if (parts.length === 1) return { text: value, min: exact(parts[0]), max: parts[0], maxInclusive: true }
+  const lower = parts[0].match(/^>=(.+)$/)
+  const upper = parts[1]?.match(/^(<=?)(.+)$/)
+  if (parts.length !== 2 || !lower || !upper) throw new Error('missing or invalid DSH range')
+  const range = { text: value, min: exact(lower[1]), max: exact(upper[2]), maxInclusive: upper[1] === '<=' }
+  if (compare(range.min, range.max) > 0) throw new Error('missing or invalid DSH range')
+  return range
+}
+
+export function admits(range, version) {
+  const top = compare(version, range.max)
+  return compare(version, range.min) >= 0 && (range.maxInclusive ? top <= 0 : top < 0)
+}
+
 export function tags(data) {
   return { latest: exact(data.latest), next: exact(data.next) }
 }
 
+/**
+ * Returns the DSH version CI actually tests (`tested`) and the range the project declares
+ * to users (`range`). Peers carry the declared range; dev and runtime DSH dependencies,
+ * CI hosts and skill pins carry the tested version, which must sit inside the range.
+ */
 export function baseline(kind, source, workflow) {
   const hosts = [...workflow.matchAll(/@deepseek-ai\/dsh@([^\s'"]+)/g)].map(m => exact(m[1]))
-  let version
+  let tested
+  let range
   if (kind === 'skill') {
-    version = exact(source.match(/^const version = ['"]([^'"]+)['"]/m)?.[1])
+    tested = exact(source.match(/^const version = ['"]([^'"]+)['"]/m)?.[1])
+    range = declared(tested)
   } else {
     const pkg = JSON.parse(source)
-    version = exact(pkg.engines?.dsh)
+    range = declared(pkg.engines?.dsh)
+    tested = hosts[0] ?? pkg.devDependencies?.['@deepseek-ai/dsh'] ?? range.min
+    exact(tested)
     if (kind === 'plugin') {
       const isDsh = ([name]) => /^@deepseek-ai\/dsh(?:-|$)/.test(name)
-      for (const key of ['peerDependencies', 'devDependencies', 'dependencies']) {
+      for (const [key, expected] of [['peerDependencies', range.text], ['devDependencies', tested], ['dependencies', tested]]) {
         const entries = Object.entries(pkg[key] ?? {}).filter(isDsh)
         if (!entries.length && key !== 'dependencies') throw new Error('missing DSH ' + key)
-        if (entries.some(([, spec]) => spec !== version)) throw new Error('inconsistent DSH ' + key)
+        if (entries.some(([, spec]) => spec !== expected)) throw new Error('inconsistent DSH ' + key)
       }
-      if (!hosts.length && pkg.devDependencies['@deepseek-ai/dsh'] !== version) {
+      if (!hosts.length && pkg.devDependencies['@deepseek-ai/dsh'] !== tested) {
         throw new Error('no pinned stock host')
       }
     }
   }
   if (kind !== 'plugin' && !hosts.length) throw new Error('missing stock host in CI')
-  if (hosts.some(host => host !== version)) throw new Error('CI host differs from target')
-  return version
+  if (hosts.some(host => host !== tested)) throw new Error('CI host differs from target')
+  if (!admits(range, tested)) throw new Error('tested host outside declared range')
+  return { tested, range }
 }
 
 async function read(url) {
@@ -68,15 +125,18 @@ async function read(url) {
   }
 }
 
-export function resultFor(run, sha, version, releases) {
+export function resultFor(run, sha, { tested, range }, releases) {
   const problems = []
   if (run?.head_sha !== sha || run?.event !== 'push' || run?.head_branch !== 'main') {
     problems.push('no matching main CI')
   } else if (run.status !== 'completed' || run.conclusion !== 'success') {
     problems.push('CI pending or unsuccessful')
   }
+  // Any move of a tag away from the tested host still raises the alarm; the declared
+  // range only tells whether users are already being refused meanwhile.
   for (const [tag, release] of Object.entries(releases)) {
-    if (release !== version) problems.push(tag + ' needs validation')
+    if (release === tested) continue
+    problems.push(tag + (admits(range, release) ? ' needs validation' : ' outside declared range'))
   }
   return problems
 }
@@ -94,9 +154,10 @@ async function inspect([repo, file, kind, step], releases, get) {
   ])
   const active = workflow.split('\n').filter(line => !line.trimStart().startsWith('#')).join('\n')
   if (!active.includes(step)) throw new Error('missing host verification step')
-  const version = baseline(kind, source, active)
+  const target = baseline(kind, source, active)
   const run = JSON.parse(ci).workflow_runs?.[0]
-  const problems = resultFor(run, sha, version, releases)
+  const problems = resultFor(run, sha, target, releases)
+  const version = target.range.text === target.tested ? target.tested : target.range.text + ' (tested ' + target.tested + ')'
   const link = Number.isSafeInteger(run?.id) ? '[CI](' + web + '/actions/runs/' + run.id + ')' : '—'
   return {
     ok: !problems.length,

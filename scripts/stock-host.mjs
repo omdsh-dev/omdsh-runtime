@@ -9,7 +9,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { beginLaunch } from '../dist/generations.mjs'
 import { ExtensionManager } from '../dist/manager.mjs'
 
-const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url))).engines.dsh
+import { admits, declared } from './check-compatibility.mjs'
+
+// engines.dsh is the declared range; the host under test is whatever DSH_BIN reports,
+// and it must fall inside that range.
+const range = declared(JSON.parse(await readFile(new URL('../package.json', import.meta.url))).engines.dsh)
 const bin = resolve(process.env.DSH_BIN)
 const name = '@ohmydsh/runtime'
 const temp = await mkdtemp(join(tmpdir(), 'omdsh-stock-'))
@@ -25,7 +29,8 @@ try {
   })
   const tarball = join(temp, JSON.parse(stdout)[0].filename)
   const manager = new ExtensionManager({ home, dshBin: bin, environment: env })
-  assert.equal((await manager.runDsh(['--version'])).stdout.trim(), version)
+  const version = (await manager.runDsh(['--version'])).stdout.trim()
+  assert(admits(range, version), `DSH ${version} is outside engines.dsh ${range.text}`)
   await manager.runDsh(['plugin', '--profile', 'web', 'install', '--ignore-scripts'])
   assert.equal((await manager.capabilities()).repositoryPlugin.integration, 'guided')
   const staged = await manager.stageInstall({ packageName: name, spec: tarball, enable: true })
