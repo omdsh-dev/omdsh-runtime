@@ -6,7 +6,7 @@ The source repository is public. The `@ohmydsh/runtime` package is configured fo
 
 The code boundary is one Toolkit repository with stable modules: `profile-pack` owns format, digest, signing, and composition checks; `pack-authoring` owns author manifests; `license` owns SPDX facts; `pack-instances` owns named installations; the CLI is a thin caller over those modules and existing Runtime/official DSH operations. The Hub never imports Runtime source. They exchange only versioned JSON Schemas, Registry snapshot IDs, locked packs, and signature results. These subpaths can later be published or moved into a `pack-core` package without changing the Pack format or CLI.
 
-Install the preview on DSH 0.3.0-rc.4 with `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.3 --ignore-scripts`.
+Install the preview on DSH 0.3.0-rc.4 with `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.4 --ignore-scripts`.
 
 ## DSH compatibility
 

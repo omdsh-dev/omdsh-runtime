@@ -6,7 +6,7 @@
 
 代码边界保持为“一个 Toolkit 仓库、多个稳定模块”：`profile-pack` 只负责格式、内容摘要、签名和组合检查；`pack-authoring` 只负责作者清单；`license` 只负责 SPDX 事实；`pack-instances` 只负责命名实例；CLI 只是调用这些模块和既有 Runtime/官方 DSH 操作的薄层。Hub 不 import Runtime 源码，双方只交换带版本的 JSON Schema、Registry 快照 ID、锁包和签名结果。等第三方确实需要独立依赖时，可以原样发布这些子路径或拆成 `pack-core` 包，不需要改 Pack 格式或 CLI。
 
-在 DSH 0.3.0-rc.4 上可运行 `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.3 --ignore-scripts` 安装预览版。
+在 DSH 0.3.0-rc.4 上可运行 `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.4 --ignore-scripts` 安装预览版。
 
 ## DSH 兼容性
 
