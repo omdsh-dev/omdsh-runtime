@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { audit, baseline, tags } from '../scripts/check-compatibility.mjs'
+import { admits, audit, baseline, compare, declared, tags } from '../scripts/check-compatibility.mjs'
 
 const host = '0.3.0-rc.4'
 const sha = 'a'.repeat(40)
@@ -12,17 +12,17 @@ const pkg = {
 const run = {
   head_sha: sha, event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success', id: 7,
 }
-function fixture({ next = host, broken, ci = run } = {}) {
+function fixture({ next = host, latest = host, broken, ci = run, manifest = pkg } = {}) {
   return async url => {
     if (url.includes(broken ?? 'never-match')) throw new Error('cannot load metadata')
-    if (url.endsWith('/dist-tags')) return JSON.stringify({ latest: host, next })
+    if (url.endsWith('/dist-tags')) return JSON.stringify({ latest, next })
     if (url.endsWith('/commits/main')) return JSON.stringify({ sha })
     if (url.includes('/runs?')) {
       assert.ok(url.includes('head_sha=' + sha))
       return JSON.stringify({ workflow_runs: [ci] })
     }
     assert.ok(url.includes('/' + sha + '/'))
-    if (url.endsWith('/package.json')) return JSON.stringify(pkg)
+    if (url.endsWith('/package.json')) return JSON.stringify(manifest)
     if (url.endsWith('/scripts/verify-dsh.mjs')) return "const version = '" + host + "'"
     if (url.endsWith('.yml')) return [
       'npm install @deepseek-ai/dsh@' + host, 'node scripts/verify-dsh.mjs', 'node scripts/stock-host.mjs',
@@ -42,8 +42,52 @@ test('a single run covers all seven main revisions', async () => {
 test('next can diverge even while latest still matches', async () => {
   const { ok, report } = await audit(fixture({ next: '0.3.0-rc.5' }))
   assert.equal(ok, false)
-  assert.equal(report.match(/next needs validation/g).length, 7)
-  assert.doesNotMatch(report, /latest needs validation/)
+  // Exact pins refuse rc.5, so users are already blocked, not merely unverified.
+  assert.equal(report.match(/next outside declared range/g).length, 7)
+  assert.doesNotMatch(report, /latest (needs validation|outside)/)
+})
+
+const span = '>=0.3.0-rc.4 <=0.3.0'
+const ranged = {
+  engines: { dsh: span },
+  peerDependencies: { '@deepseek-ai/dsh-client-store': span },
+  devDependencies: { '@deepseek-ai/dsh': host },
+}
+
+test('a bounded declared range passes while CI tests the current host', async () => {
+  const { ok, report } = await audit(fixture({ manifest: ranged }))
+  assert.equal(ok, true)
+  assert.match(report, />=0\.3\.0-rc\.4 <=0\.3\.0 \(tested 0\.3\.0-rc\.4\)/)
+})
+
+test('a tag inside the declared range still needs validation; one outside it is refused', async () => {
+  const inside = await audit(fixture({ manifest: ranged, latest: '0.3.0', next: '0.3.0' }))
+  assert.equal(inside.ok, false)
+  assert.match(inside.report, /latest needs validation/)
+  const outside = await audit(fixture({ manifest: ranged, next: '0.3.1' }))
+  assert.equal(outside.ok, false)
+  assert.match(outside.report, /next outside declared range/)
+})
+
+test('declared ranges must be bounded and consistent', () => {
+  for (const bad of ['^0.3.0-rc.4', '>=0.3.0-rc.4', '~0.3.0', '>=0.3.0 <0.3.0-rc.4', '>=0.3.0-rc.4 || 0.4.0', '']) {
+    assert.throws(() => declared(bad), bad)
+  }
+  assert.throws(() => baseline('plugin', JSON.stringify({ ...ranged,
+    peerDependencies: { '@deepseek-ai/dsh-client-store': host } }), ''), /inconsistent DSH peerDependencies/)
+  assert.throws(() => baseline('plugin', JSON.stringify({ ...ranged,
+    devDependencies: { '@deepseek-ai/dsh': span } }), ''))
+  assert.throws(() => baseline('runtime', JSON.stringify({ engines: { dsh: '>=0.3.0 <=0.3.1' } }),
+    'npm install @deepseek-ai/dsh@0.3.0-rc.4'), /tested host outside declared range/)
+})
+
+test('prerelease ordering matches SemVer and the bounds behave', () => {
+  const order = ['0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.3.0-rc.10', '0.3.0', '0.3.1-rc.1', '0.3.1']
+  for (let i = 1; i < order.length; i++) assert.equal(compare(order[i - 1], order[i]), -1, order[i])
+  const r = declared(span)
+  assert.deepEqual(order.map(v => admits(r, v)), [false, false, false, true, true, true, false, false])
+  assert.equal(admits(declared('>=0.3.0-rc.4 <0.4.0-0'), '0.4.0-alpha.1'), false)
+  assert.equal(admits(declared('>=0.3.0-rc.4 <0.4.0'), '0.4.0-alpha.1'), true)
 })
 
 test('missing tags and unpinned host or peers cannot pass', () => {

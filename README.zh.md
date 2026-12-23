@@ -6,11 +6,11 @@
 
 代码边界保持为“一个 Toolkit 仓库、多个稳定模块”：`profile-pack` 只负责格式、内容摘要、签名和组合检查；`pack-authoring` 只负责作者清单；`license` 只负责 SPDX 事实；`pack-instances` 只负责命名实例；CLI 只是调用这些模块和既有 Runtime/官方 DSH 操作的薄层。Hub 不 import Runtime 源码，双方只交换带版本的 JSON Schema、Registry 快照 ID、锁包和签名结果。等第三方确实需要独立依赖时，可以原样发布这些子路径或拆成 `pack-core` 包，不需要改 Pack 格式或 CLI。
 
-在 DSH 0.3.0-rc.4 上可运行 `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.3 --ignore-scripts` 安装预览版。
+在 DSH 0.3.0-rc.4 上可运行 `dsh plugin --profile web add @ohmydsh/runtime@0.1.0-preview.4 --ignore-scripts` 安装预览版。
 
 ## DSH 兼容性
 
-此预览版适配 DSH `0.3.0-rc.4`。联测时请使用 DSH 支持的 Node 版本，确保插件管理器能通过 PATH 找到 pnpm 10.12.3。先运行 `npm run check && npm test`，再运行 `DSH_BIN=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js node scripts/stock-host.mjs`。测试在临时配置中安装打包产物，启动仅监听本机的原版 Web，等待插件自行确认启动成功，再验证卸载后未确认启动时的回滚。默认仓库接入仍为引导模式。
+此预览版在 DSH `0.3.0-rc.4` 上实测，声明的范围是 `engines.dsh: ">=0.3.0-rc.4 <=0.3.0"`：之后的 0.3.0 候选版和 0.3.0 正式版仍可加载，0.3.1 及以后需要发新版。联测时请使用 DSH 支持的 Node 版本，确保插件管理器能通过 PATH 找到 pnpm 10.12.3。先运行 `npm run check && npm test`，再运行 `DSH_BIN=/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js node scripts/stock-host.mjs`。测试在临时配置中安装打包产物，启动仅监听本机的原版 Web，等待插件自行确认启动成功，再验证卸载后未确认启动时的回滚。默认仓库接入仍为引导模式。
 
 [兼容性检查](https://github.com/omdsh-dev/omdsh-runtime/actions/workflows/compatibility.yml)计划每天北京时间 11 点 37 分运行一次，也可手动触发。本地运行 `node scripts/check-compatibility.mjs` 可得到相同的只读报告。它核对 npm 的 latest、next 与七个仓库主分支的 DSH 版本声明，并检查对应提交的推送 CI 结果。新版本、依赖不一致、证据缺失或 CI 未通过都会提示复核。遇到新版本，先检查相关接口、更新依赖并运行各项目测试，合并且主分支 CI 通过后再复查。检查不会安装新版本、修改分支或发布包。结果只覆盖源码构建，已分发的旧包和真人无障碍体验需另行验证。
 

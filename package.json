@@ -1,6 +1,6 @@
 {
   "name": "@ohmydsh/runtime",
-  "version": "0.1.0-preview.3",
+  "version": "0.1.0-preview.4",
   "description": "Lightweight OMDSH Runtime and Profile Pack toolkit for auditable DSH composition, signing, candidate installs, and rollback",
   "keywords": [
     "deepseek-harness",
@@ -120,7 +120,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": "0.3.0-rc.4"
+    "dsh": ">=0.3.0-rc.4 <=0.3.0"
   },
   "license": "MIT",
   "dsh": {
