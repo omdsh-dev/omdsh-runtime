@@ -492,3 +492,120 @@ test('CLI exports and inspects a built-in-preset pack end to end', async (t) => 
   ])
   assert.equal(JSON.parse(signedInspection.stdout).signature.state, 'verified')
 })
+
+const NPM_INTEGRITY = `sha512-${'A'.repeat(86)}==`
+
+function npmFetch(manifests) {
+  const requests = []
+  const fetch = async (url) => {
+    requests.push(url)
+    const manifest = manifests[url]
+    return manifest === undefined
+      ? { ok: false, status: 404, json: async () => ({}) }
+      : { ok: true, status: 200, json: async () => manifest }
+  }
+  return { fetch, requests }
+}
+
+function npmSource(install = { mode: 'profile-bundle', spec: '0.6.1' }) {
+  return {
+    schema: 'omdsh-pack-source/v1', id: 'npm-kit', version: '0.1.0',
+    agentPreset: { mode: 'builtin', id: 'standard' },
+    items: [{
+      type: 'source', id: 'mermaid', packageName: '@example/dsh-mermaid', version: '0.6.1', enabled: true,
+      license: { expression: 'MIT', source: 'author-declared' },
+      source: { repository: 'https://github.com/example/dsh-mermaid', ref: null },
+      install,
+    }],
+  }
+}
+
+const MERMAID_URL = 'https://registry.npmjs.org/@example%2fdsh-mermaid/0.6.1'
+
+test('locks an npm-exact component to the integrity npm reports', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'omdsh-pack-npm-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const registry = registryFixture()
+  const manager = { home, registry, officialPackage: async () => officialPackage() }
+  const { fetch, requests } = npmFetch({
+    [MERMAID_URL]: { name: '@example/dsh-mermaid', version: '0.6.1', dist: { integrity: NPM_INTEGRITY } },
+  })
+  const packs = new ProfilePackManager({ manager, registry, fetch })
+  const pack = await packs.buildDistribution(npmSource())
+  assert.deepEqual(requests, [MERMAID_URL])
+  assert.deepEqual(pack.sourcePlugins[0].install, { mode: 'profile-bundle', spec: '0.6.1', integrity: NPM_INTEGRITY })
+  assert.equal(parseProfilePack(pack).sourcePlugins[0].install.integrity, NPM_INTEGRITY)
+  const inspection = await packs.inspect(pack)
+  assert.equal(inspection.trust.level, 'experimental-fixed-source')
+
+  // A locked pack without integrity, or a source pin that npm contradicts, is refused.
+  const unbound = structuredClone(pack)
+  delete unbound.sourcePlugins[0].install.integrity
+  assert.throws(() => parseProfilePack(unbound))
+  await assert.rejects(
+    packs.buildDistribution(npmSource({ mode: 'profile-bundle', spec: '0.6.1', integrity: `sha512-${'B'.repeat(86)}==` })),
+    /integrity on npm does not match/,
+  )
+  const renamed = new ProfilePackManager({ manager, registry, fetch: npmFetch({
+    [MERMAID_URL]: { name: '@example/other', version: '0.6.1', dist: { integrity: NPM_INTEGRITY } },
+  }).fetch })
+  await assert.rejects(renamed.buildDistribution(npmSource()), /different package/)
+  const missing = new ProfilePackManager({ manager, registry, fetch: npmFetch({}).fetch })
+  await assert.rejects(missing.buildDistribution(npmSource()), /npm has no @example\/dsh-mermaid@0.6.1/)
+})
+
+for (const [label, lockedIntegrity, expected] of [
+  ['stages an npm-exact component whose installed tarball matches', NPM_INTEGRITY, 'candidate-ready'],
+  ['discards the candidate when the installed tarball integrity differs', `sha512-${'C'.repeat(86)}==`, 'rejected'],
+]) {
+  test(label, async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'omdsh-pack-npm-tx-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const profile = join(home, 'profiles', 'web')
+    await mkdir(profile, { recursive: true })
+    await writeFile(join(profile, 'package.json'), `${JSON.stringify({
+      name: 'dsh-profile-web', private: true, dependencies: {},
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+    }, null, 2)}\n`)
+    await writeFile(join(profile, 'cordis.patch.yml'), '[]\n')
+    const registry = registryFixture()
+    const added = []
+    const runner = async (_command, args) => {
+      const profileIndex = args.indexOf('--profile')
+      const selected = profileIndex === -1 ? 'web' : args[profileIndex + 1]
+      if (args[0] === 'plugin' && args.includes('add')) {
+        added.push(args[args.indexOf('add') + 1])
+        const filename = join(home, 'profiles', selected, 'package.json')
+        const manifest = JSON.parse(await readFile(filename, 'utf8'))
+        manifest.dependencies['@example/dsh-mermaid'] = '0.6.1'
+        await writeFile(filename, `${JSON.stringify(manifest, null, 2)}\n`)
+        await writeFile(join(home, 'profiles', selected, 'pnpm-lock.yaml'), [
+          "lockfileVersion: '9.0'", '', 'packages:', '',
+          "  '@example/dsh-mermaid@0.6.1':",
+          `    resolution: {integrity: ${lockedIntegrity}}`,
+          "    engines: {dsh: '>=0.3.0-rc.1 <0.4.0'}", '',
+        ].join('\n'))
+      }
+      return { code: 0, stdout: args.includes('--version') ? '0.1.0-rc.6\n' : '', stderr: '' }
+    }
+    const manager = new ExtensionManager({ home, registry, runner })
+    manager.officialPackage = async () => officialPackage()
+    const packs = new ProfilePackManager({ manager, registry, fetch: npmFetch({
+      [MERMAID_URL]: { name: '@example/dsh-mermaid', version: '0.6.1', dist: { integrity: NPM_INTEGRITY } },
+    }).fetch })
+    const pack = await packs.buildDistribution(npmSource())
+    if (expected === 'candidate-ready') {
+      const plan = await packs.plan(pack, { trustSource: true })
+      assert.equal(plan.checks.fixedSource[0].installKind, 'npm-exact')
+      const applied = await packs.apply(pack, { trustSource: true })
+      assert.equal(applied.state, 'candidate-ready')
+      assert.deepEqual(added, ['@example/dsh-mermaid@0.6.1'])
+      assert.equal((await readProfile(home, applied.candidate)).installed['@example/dsh-mermaid'], '0.6.1')
+    } else {
+      await assert.rejects(packs.apply(pack, { trustSource: true }), /resolved to integrity sha512-C+.*expected sha512-A/)
+      const status = await manager.status('web')
+      assert.equal(status.pending, null)
+      assert.equal(status.current, 'web')
+    }
+  })
+}

@@ -52,7 +52,16 @@ function validateLicenseRecord(value, name) {
   return record
 }
 
-function validateSourcePlugin(value, index) {
+export const NPM_REGISTRY = 'https://registry.npmjs.org'
+const INTEGRITY_RE = /^sha512-[A-Za-z0-9+/]+={0,2}$/
+
+// Fixed sources come in two forms: a GitHub commit whose tree already contains the build,
+// or one exact npm version bound to its sha512 tarball integrity. Both still need --trust-source.
+export function sourceInstallKind(plugin) {
+  return plugin.install?.spec === plugin.version ? 'npm-exact' : 'github-commit'
+}
+
+function validateSourcePlugin(value, index, options = {}) {
   const name = `sourcePlugins[${index}]`
   const plugin = object(value, name)
   exactKeys(plugin, ['id', 'packageName', 'version', 'enabled', 'license', 'source', 'install', 'trust'], name)
@@ -64,14 +73,26 @@ function validateSourcePlugin(value, index) {
   const source = object(plugin.source, `${name}.source`)
   exactKeys(source, ['repository', 'ref'], `${name}.source`)
   const repository = GITHUB_REPOSITORY_RE.exec(string(source.repository, `${name}.source.repository`))
-  string(source.ref, `${name}.source.ref`, /^[0-9a-f]{40}$/)
+  if (repository === null) throw new Error(`${name}.source.repository must be a GitHub HTTPS URL`)
   const install = object(plugin.install, `${name}.install`)
-  exactKeys(install, ['mode', 'spec'], `${name}.install`)
   if (install.mode !== 'profile-bundle') throw new Error(`${name}.install.mode is unsupported`)
-  const spec = FIXED_GITHUB_SPEC_RE.exec(string(install.spec, `${name}.install.spec`))
-  if (repository === null || spec === null || repository[1].toLowerCase() !== spec[1].toLowerCase()
-    || repository[2].toLowerCase() !== spec[2].toLowerCase() || source.ref !== spec[3]) {
-    throw new Error(`${name}.install.spec must match its fixed source`)
+  if (sourceInstallKind(plugin) === 'npm-exact') {
+    // The GitHub commit is provenance only; the npm tarball is what gets installed.
+    if (source.ref !== null) string(source.ref, `${name}.source.ref`, /^[0-9a-f]{40}$/)
+    if (options.pendingIntegrity === true && install.integrity === undefined) {
+      exactKeys(install, ['mode', 'spec'], `${name}.install`)
+    } else {
+      exactKeys(install, ['mode', 'spec', 'integrity'], `${name}.install`)
+      string(install.integrity, `${name}.install.integrity`, INTEGRITY_RE)
+    }
+  } else {
+    string(source.ref, `${name}.source.ref`, /^[0-9a-f]{40}$/)
+    exactKeys(install, ['mode', 'spec'], `${name}.install`)
+    const spec = FIXED_GITHUB_SPEC_RE.exec(string(install.spec, `${name}.install.spec`))
+    if (spec === null || repository[1].toLowerCase() !== spec[1].toLowerCase()
+      || repository[2].toLowerCase() !== spec[2].toLowerCase() || source.ref !== spec[3]) {
+      throw new Error(`${name}.install.spec must match its fixed source`)
+    }
   }
   if (plugin.trust !== 'author-fixed-source') throw new Error(`${name}.trust is unsupported`)
   return plugin
@@ -521,7 +542,7 @@ function parseDistributionSource(value) {
         trust: 'author-fixed-source',
       }
       if (typeof plugin.enabled !== 'boolean') throw new Error(`distribution.items[${index}].enabled must be boolean`)
-      validateSourcePlugin(plugin, sourcePlugins.length)
+      validateSourcePlugin(plugin, sourcePlugins.length, { pendingIntegrity: true })
       sourcePlugins.push(plugin)
       return
     }
@@ -682,6 +703,23 @@ export class ProfilePackManager {
     this.manager = options.manager
     this.registry = options.registry ?? options.manager.registry
     if (this.registry === undefined) throw new Error('ProfilePackManager requires RegistryClient')
+    this.npmRegistry = (options.npmRegistry ?? process.env.OMDSH_NPM_REGISTRY ?? NPM_REGISTRY).replace(/\/+$/, '')
+    this.fetch = options.fetch ?? globalThis.fetch
+  }
+
+  async npmIntegrity(packageName, version) {
+    const url = `${this.npmRegistry}/${packageName.replace('/', '%2f')}/${encodeURIComponent(version)}`
+    const response = await this.fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30000) })
+    if (!response.ok) throw new Error(`npm has no ${packageName}@${version} (HTTP ${response.status})`)
+    const manifest = await response.json()
+    if (manifest?.name !== packageName || manifest?.version !== version) {
+      throw new Error(`npm returned a different package for ${packageName}@${version}`)
+    }
+    const integrity = manifest.dist?.integrity
+    if (typeof integrity !== 'string' || !INTEGRITY_RE.test(integrity)) {
+      throw new Error(`npm has no sha512 integrity for ${packageName}@${version}`)
+    }
+    return integrity
   }
 
   async instance(name) {
@@ -868,6 +906,15 @@ export class ProfilePackManager {
     }
     plugins.sort((left, right) => left.projectId.localeCompare(right.projectId))
     const sourcePlugins = distribution.sourcePlugins.sort((left, right) => left.id.localeCompare(right.id))
+    for (const [index, plugin] of sourcePlugins.entries()) {
+      if (sourceInstallKind(plugin) !== 'npm-exact') continue
+      const integrity = await this.npmIntegrity(plugin.packageName, plugin.version)
+      if (plugin.install.integrity !== undefined && plugin.install.integrity !== integrity) {
+        throw new Error(`${plugin.packageName}@${plugin.version} integrity on npm does not match the pack source`)
+      }
+      plugin.install = { ...plugin.install, integrity }
+      validateSourcePlugin(plugin, index)
+    }
     const pack = finalizePack({
       schema: PROFILE_PACK_SCHEMA,
       id: distribution.id,
@@ -1056,6 +1103,7 @@ export class ProfilePackManager {
           enabled: plugin.enabled,
           source: plugin.source,
           install: plugin.install,
+          installKind: sourceInstallKind(plugin),
           license: plugin.license,
           state: options.trustSource === true ? 'trusted-for-this-operation' : 'trust-required',
         })),

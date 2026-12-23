@@ -27,6 +27,7 @@ function usage() {
   omdsh pack init <pack.json> --id name [--version 0.1.0-preview.1] [--preset standard]
   omdsh pack add <pack.json> --release project@version
   omdsh pack add <pack.json> --source-id mine --package @me/plugin --version 0.1.0 --repository https://github.com/me/plugin --ref 40sha --license MIT
+  omdsh pack add <pack.json> --npm --source-id mine --package @me/plugin --version 0.1.0 --repository https://github.com/me/plugin [--ref 40sha] --license MIT
   omdsh pack remove <pack.json> <component-id>
   omdsh pack lock <pack.json> --output file.dshpack
   omdsh pack test <pack.json> [--profile web] [--trust-source]
@@ -68,7 +69,7 @@ function parse(argv) {
       continue
     }
     const key = value.slice(2)
-    if (['json', 'enable', 'disabled', 'allow-scripts', 'help', 'no-retry', 'apply', 'allow-omitted', 'trust-source', 'trust-preset', 'replace-preset', 'require-signature'].includes(key)) {
+    if (['json', 'enable', 'disabled', 'allow-scripts', 'help', 'no-retry', 'apply', 'allow-omitted', 'trust-source', 'trust-preset', 'replace-preset', 'require-signature', 'npm'].includes(key)) {
       options[key] = true
       continue
     }
@@ -193,6 +194,7 @@ async function main() {
             version: options.version,
             repository: options.repository,
             ref: options.ref,
+            npm: options.npm === true,
             license: options.license,
             licenseSource: options['license-source'],
             enabled: options.disabled !== true,

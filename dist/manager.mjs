@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { resolveDshHome } from './paths.mjs'
 import { readProfile, setEnabledBundles, updateGeneration } from './profile.mjs'
 import {
@@ -14,6 +16,8 @@ import { observeOfficialPackageOfficialV1, probeOfficialCapabilitiesOfficialV1 }
 import { redactDiagnostic, withoutPackageCredentials } from './process-environment.mjs'
 
 const FIXED_GITHUB_SPEC_RE = /^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[0-9a-f]{40}$/
+const EXACT_VERSION_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$/
+const INTEGRITY_RE = /^sha512-[A-Za-z0-9+/]+={0,2}$/
 
 function defaultRunner(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -53,6 +57,13 @@ function packageInstallSpec(packageName, spec) {
   return /^(?:v)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(spec)
     ? `${packageName}@${spec}`
     : spec
+}
+
+// pnpm lockfile v9: "  name@version:" or "  'name@version':" followed by "resolution: {integrity: ...".
+export function lockfileIntegrity(lockfile, packageName, version) {
+  const key = `${packageName}@${version}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = new RegExp(`^  '?${key}'?:\\r?\\n    resolution: \\{integrity: (sha512-[A-Za-z0-9+/]+={0,2})[,}]`, 'm').exec(lockfile)
+  return match === null ? null : match[1]
 }
 
 function withBundleEnabled(bundleNames, packageName, enabled) {
@@ -291,8 +302,9 @@ export class ExtensionManager {
       if (typeof item.enabled !== 'boolean') throw new Error(`Fixed-source item ${JSON.stringify(item.id)} needs an enabled intent`)
       if (item.install?.mode !== 'profile-bundle') throw new Error(`Fixed-source item ${JSON.stringify(item.id)} is not a Profile Bundle`)
       assertPackageName(item.install.packageName)
-      if (!FIXED_GITHUB_SPEC_RE.test(item.install.spec || '')) {
-        throw new Error(`Fixed-source item ${JSON.stringify(item.id)} must use a full GitHub commit`)
+      const npmExact = EXACT_VERSION_RE.test(item.install.spec || '')
+      if (npmExact ? !INTEGRITY_RE.test(item.install.integrity || '') : !FIXED_GITHUB_SPEC_RE.test(item.install.spec || '')) {
+        throw new Error(`Fixed-source item ${JSON.stringify(item.id)} must use a full GitHub commit or an exact npm version with sha512 integrity`)
       }
       resolved.push({
         id: item.id,
@@ -425,6 +437,18 @@ export class ExtensionManager {
           spec,
           adapter: 'official-repository/v1',
         })
+      }
+      const pinned = resolved.filter(item => item.action.install.integrity !== undefined)
+      if (pinned.length > 0) {
+        const lockfile = await readFile(join(this.home, 'profiles', candidate.id, 'pnpm-lock.yaml'), 'utf8')
+          .catch(() => { throw new Error('candidate has no pnpm-lock.yaml to verify npm integrity') })
+        for (const item of pinned) {
+          const { packageName, spec, integrity } = item.action.install
+          const found = lockfileIntegrity(lockfile, packageName, spec)
+          if (found !== integrity) {
+            throw new Error(`${packageName}@${spec} resolved to integrity ${found ?? 'none'}, expected ${integrity}`)
+          }
+        }
       }
       await Promise.all([
         setEnabledBundles(this.home, candidate.id, enabled),

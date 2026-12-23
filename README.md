@@ -16,13 +16,15 @@ This preview is tested on DSH `0.3.0-rc.4` and declares `engines.dsh: ">=0.3.0-r
 
 ## Portable Profile Packs
 
-`omdsh-profile-pack/v1` is a small, reviewable JSON distribution format. It records exact Registry project and Release IDs, author-owned sources pinned to full Git commits, the Registry snapshot, the observed `@deepseek-ai/dsh` version, and one Agent Preset. It does not copy plugin payloads, credentials, sessions, environment files, or absolute local paths.
+`omdsh-profile-pack/v1` is a small, reviewable JSON distribution format. It records exact Registry project and Release IDs, author-owned sources pinned to a full Git commit or to one exact npm version and its sha512 integrity, the Registry snapshot, the observed `@deepseek-ai/dsh` version, and one Agent Preset. It does not copy plugin payloads, credentials, sessions, environment files, or absolute local paths.
 
 ```sh
 # Start a pack with an admitted Registry Release and your own pinned plugin.
 omdsh pack init research.pack.json --id research --preset code
 omdsh pack add research.pack.json --release sample@1.2.3
 omdsh pack add research.pack.json --source-id my-plugin --package @me/dsh-my-plugin --version 0.1.0 --repository https://github.com/me/dsh-my-plugin --ref <40-character-commit> --license MIT
+# A plugin that publishes its build only to npm: pin the exact version; lock records npm's integrity.
+omdsh pack add research.pack.json --npm --source-id their-plugin --package dsh-their-plugin --version 1.0.0 --repository https://github.com/them/dsh-their-plugin --license MIT
 
 # Review every component license, then bind runtime, Registry, hashes, and sources.
 omdsh pack licenses research.pack.json
@@ -56,6 +58,8 @@ omdsh pack rollback --instance research
 ```
 
 The source manifest is deliberately small: an ordered component list, one built-in preset, SPDX license expressions, and immutable sources. Git branches, tags, local paths, install scripts, secrets, and copied `node_modules` are not accepted. `pack licenses` reports each component's expression, source, SPDX link, and whether its terms need manual review; it is an inventory, not legal advice or an automatic license-compatibility verdict.
+
+An author-owned source takes one of two forms. A GitHub commit installs that tree directly, so the commit must already contain the built output: DSH installs with `--ignore-scripts` and never runs a build. An npm source (`pack add --npm`) installs one exact published version. `pack lock` asks the npm registry (or `OMDSH_NPM_REGISTRY`) for that version's sha512 integrity and writes it into the pack; after installing into the candidate, Runtime compares it with the profile's `pnpm-lock.yaml` and discards the candidate on any difference. Its `--ref` is optional provenance and is not used for installation. Neither form proves the published code matches its repository.
 
 An admitted Registry Release retains its existing trust. An author-owned source is always `experimental-fixed-source`, requires `--trust-source` before candidate creation, and cannot be published as a trusted community distribution until that plugin passes Registry admission. A distribution made only from already admitted Releases does not repeat each plugin's human review; it needs only composition checks and one signature over the final digest.
 
