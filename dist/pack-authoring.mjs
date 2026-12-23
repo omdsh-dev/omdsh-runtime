@@ -8,6 +8,7 @@ const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Z
 const PACKAGE_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/
 const REPOSITORY_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/?$/
 const SHA_RE = /^[0-9a-f]{40}$/
+const INTEGRITY_RE = /^sha512-[A-Za-z0-9+/]+={0,2}$/
 const PRESETS = new Set(['code', 'cordis', 'minimal', 'standard'])
 
 function required(value, name, pattern) {
@@ -32,9 +33,16 @@ export function parsePackSource(value) {
       assertLicenseExpression(item.license?.expression, `items[${index}].license.expression`)
       if (!['package-manifest', 'author-declared'].includes(item.license?.source)) throw new Error(`items[${index}].license.source is invalid`)
       const repository = REPOSITORY_RE.exec(required(item.source?.repository, `items[${index}].source.repository`))
-      required(item.source?.ref, `items[${index}].source.ref`, SHA_RE)
-      const expected = `github:${repository[1]}/${repository[2]}#${item.source.ref}`
-      if (item.install?.mode !== 'profile-bundle' || item.install.spec !== expected) throw new Error(`items[${index}].install is not fixed to its source`)
+      if (item.install?.mode !== 'profile-bundle') throw new Error(`items[${index}].install is not fixed to its source`)
+      if (item.install.spec === item.version) {
+        // npm exact: the published tarball is installed; the GitHub commit is provenance only.
+        if (item.source.ref !== null) required(item.source.ref, `items[${index}].source.ref`, SHA_RE)
+        if (item.install.integrity !== undefined) required(item.install.integrity, `items[${index}].install.integrity`, INTEGRITY_RE)
+      } else {
+        required(item.source?.ref, `items[${index}].source.ref`, SHA_RE)
+        const expected = `github:${repository[1]}/${repository[2]}#${item.source.ref}`
+        if (item.install.spec !== expected || item.install.integrity !== undefined) throw new Error(`items[${index}].install is not fixed to its source`)
+      }
       if (typeof item.enabled !== 'boolean') throw new Error(`items[${index}].enabled is invalid`)
       ids.push(item.id)
       continue
@@ -78,20 +86,24 @@ export function addFixedSourceItem(sourceValue, options = {}) {
   const repository = required(options.repository, 'component repository')
   const parts = REPOSITORY_RE.exec(repository)
   if (!parts) throw new Error('component repository must be a GitHub HTTPS URL')
-  const ref = required(options.ref, 'component commit', SHA_RE)
+  const npm = options.npm === true
+  const ref = npm && options.ref === undefined ? null : required(options.ref, 'component commit', SHA_RE)
   if (source.items.some(item => (item.projectId ?? item.id) === id)) throw new Error(`Pack already contains ${id}`)
+  const version = required(options.version, 'component version', SEMVER_RE)
   source.items.push({
     type: 'source',
     id,
     packageName: required(options.packageName, 'component package name', PACKAGE_RE),
-    version: required(options.version, 'component version', SEMVER_RE),
+    version,
     enabled: options.enabled !== false,
     license: {
       expression: assertLicenseExpression(options.license, 'component license'),
       source: options.licenseSource ?? 'author-declared',
     },
     source: { repository: repository.replace(/\/$/, ''), ref },
-    install: { mode: 'profile-bundle', spec: `github:${parts[1]}/${parts[2]}#${ref}` },
+    install: npm
+      ? { mode: 'profile-bundle', spec: version }
+      : { mode: 'profile-bundle', spec: `github:${parts[1]}/${parts[2]}#${ref}` },
   })
   return parsePackSource(source)
 }

@@ -79,3 +79,27 @@ test('CLI authors, inventories, and locks an author-owned Pack end to end', asyn
   assert.equal(locked.sourcePlugins[0].source.ref, ref)
   assert.equal(locked.sourcePlugins[0].install.spec, `github:example/mine#${ref}`)
 })
+
+test('authors an npm-exact component whose commit is optional provenance', () => {
+  let source = createPackSource({ id: 'npm-kit' })
+  source = addFixedSourceItem(source, {
+    id: 'mermaid',
+    packageName: '@example/dsh-mermaid',
+    version: '0.6.1',
+    repository: 'https://github.com/example/dsh-mermaid',
+    npm: true,
+    license: 'MIT',
+  })
+  assert.deepEqual(source.items[0].install, { mode: 'profile-bundle', spec: '0.6.1' })
+  assert.equal(source.items[0].source.ref, null)
+  // A GitHub component still needs its full commit.
+  assert.throws(() => addFixedSourceItem(source, {
+    id: 'other', packageName: '@example/other', version: '1.0.0',
+    repository: 'https://github.com/example/other', license: 'MIT',
+  }), /component commit is invalid/)
+  // An npm component that names a commit must give a full one.
+  assert.throws(() => addFixedSourceItem(source, {
+    id: 'other', packageName: '@example/other', version: '1.0.0',
+    repository: 'https://github.com/example/other', ref: 'main', npm: true, license: 'MIT',
+  }), /component commit is invalid/)
+})

@@ -16,13 +16,15 @@
 
 ## 可移植 Profile Pack
 
-`omdsh-profile-pack/v1` 是轻量、可审查的 JSON 发行格式。它只记录固定的 Registry 项目与 Release ID、固定到完整 Git commit 的自有源码、Registry 快照、实际观测到的 `@deepseek-ai/dsh` 版本，以及一个 Agent Preset；不会复制插件包体、凭据、会话、环境文件或本机绝对路径。
+`omdsh-profile-pack/v1` 是轻量、可审查的 JSON 发行格式。它只记录固定的 Registry 项目与 Release ID、固定到完整 Git commit 或某个 npm 精确版本（附 sha512 完整性）的自有插件、Registry 快照、实际观测到的 `@deepseek-ai/dsh` 版本，以及一个 Agent Preset；不会复制插件包体、凭据、会话、环境文件或本机绝对路径。
 
 ```sh
 # 新建整合包：既可加入已准入 Release，也可加入自己的固定源码插件。
 omdsh pack init research.pack.json --id research --preset code
 omdsh pack add research.pack.json --release sample@1.2.3
 omdsh pack add research.pack.json --source-id my-plugin --package @me/dsh-my-plugin --version 0.1.0 --repository https://github.com/me/dsh-my-plugin --ref <40位完整commit> --license MIT
+# 只把构建产物发到 npm 的插件：固定精确版本，lock 时会记下 npm 给出的完整性。
+omdsh pack add research.pack.json --npm --source-id their-plugin --package dsh-their-plugin --version 1.0.0 --repository https://github.com/them/dsh-their-plugin --license MIT
 
 # 先查看所有组件许可证，再绑定 Runtime、Registry、哈希与来源并试跑。
 omdsh pack licenses research.pack.json
@@ -56,6 +58,8 @@ omdsh pack rollback --instance research
 ```
 
 源清单刻意保持很小：有序组件清单、一个内置预设、SPDX 许可证表达式和不可变来源。分支、浮动标签、本地路径、安装脚本、密钥和复制的 `node_modules` 都不会被接受。`pack licenses` 会列出每个组件的许可证表达式、声明来源、SPDX 链接及人工核对提醒；它是可信事实清单，不是法律意见，也不会替作者自动判断许可证兼容性。
+
+作者自有来源有两种形式。GitHub commit 会直接安装那棵源码树，因此该提交里必须已经有构建产物：DSH 安装时带 `--ignore-scripts`，不会执行构建。npm 来源（`pack add --npm`）安装一个已发布的精确版本：`pack lock` 会向 npm 注册表（或 `OMDSH_NPM_REGISTRY`）查询该版本的 sha512 完整性并写进整合包；装进 candidate 后，Runtime 再与 profile 的 `pnpm-lock.yaml` 比对，不一致就丢弃这次 candidate。npm 来源的 `--ref` 只用于标明出处，不参与安装。两种形式都不能证明发布的代码与仓库一致。
 
 已准入 Registry Release 沿用原有信任；作者自己的源码始终标记为 `experimental-fixed-source`，生成 candidate 前必须显式传入 `--trust-source`，完成插件 Registry 准入前不能作为可信社区发行。整合包若只引用已经准入的 Release，不重复每个插件的人审，只做组合检查并对最终 digest 签一次。
 

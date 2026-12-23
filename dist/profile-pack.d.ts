@@ -26,10 +26,18 @@ export interface ProfilePackSourcePlugin {
   version: string
   enabled: boolean
   license: ProfilePackLicense
-  source: { repository: string; ref: string }
-  install: { mode: 'profile-bundle'; spec: string }
+  /** `ref` is null only for an npm-exact component whose author published no matching commit. */
+  source: { repository: string; ref: string | null }
+  /**
+   * GitHub commit: `spec` is `github:owner/repo#<40-hex sha>` and the tree must contain built output.
+   * npm exact: `spec` equals `version` and `integrity` is the npm tarball's sha512, checked after install.
+   */
+  install: { mode: 'profile-bundle'; spec: string; integrity?: `sha512-${string}` }
   trust: 'author-fixed-source'
 }
+
+export function sourceInstallKind(plugin: Pick<ProfilePackSourcePlugin, 'version' | 'install'>): 'npm-exact' | 'github-commit'
+export const NPM_REGISTRY: string
 
 export interface ProfilePackPresetFile {
   path: string
@@ -107,7 +115,7 @@ export function verifyProfilePackEnvelope(value: ProfilePackEnvelope, publicKey:
 export function diffProfilePacks(left: ProfilePack | ProfilePackEnvelope | Record<string, unknown>, right: ProfilePack | ProfilePackEnvelope | Record<string, unknown>): Record<string, unknown>
 
 export class ProfilePackManager {
-  constructor(options: { manager: ExtensionManager; registry?: RegistryClient })
+  constructor(options: { manager: ExtensionManager; registry?: RegistryClient; npmRegistry?: string; fetch?: typeof fetch })
   exportProfile(options?: {
     profile?: string
     preset?: string
