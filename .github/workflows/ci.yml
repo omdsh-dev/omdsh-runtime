@@ -22,7 +22,12 @@ jobs:
         with:
           version: 10.12.3
       - run: npm run check && npm test
-      - name: Boot the packed runtime and recover a failed generation
+      # Each stock host listed here counts as tested in the daily compatibility audit.
+      - name: Boot the packed runtime and recover a failed generation on DSH 0.3.0-rc.4
         run: |
-          npm install --prefix "$RUNNER_TEMP/host" --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
-          DSH_BIN="$RUNNER_TEMP/host/node_modules/@deepseek-ai/dsh/lib/bin.js" node scripts/stock-host.mjs
+          npm install --prefix "$RUNNER_TEMP/host-rc4" --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
+          DSH_BIN="$RUNNER_TEMP/host-rc4/node_modules/@deepseek-ai/dsh/lib/bin.js" node scripts/stock-host.mjs
+      - name: Boot the packed runtime and recover a failed generation on DSH 0.3.0-rc.5
+        run: |
+          npm install --prefix "$RUNNER_TEMP/host-rc5" --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.5
+          DSH_BIN="$RUNNER_TEMP/host-rc5/node_modules/@deepseek-ai/dsh/lib/bin.js" node scripts/stock-host.mjs

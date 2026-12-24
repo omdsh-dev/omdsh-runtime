@@ -12,7 +12,7 @@ const pkg = {
 const run = {
   head_sha: sha, event: 'push', head_branch: 'main', status: 'completed', conclusion: 'success', id: 7,
 }
-function fixture({ next = host, latest = host, broken, ci = run, manifest = pkg } = {}) {
+function fixture({ next = host, latest = host, broken, ci = run, manifest = pkg, hosts = [host] } = {}) {
   return async url => {
     if (url.includes(broken ?? 'never-match')) throw new Error('cannot load metadata')
     if (url.endsWith('/dist-tags')) return JSON.stringify({ latest, next })
@@ -25,7 +25,7 @@ function fixture({ next = host, latest = host, broken, ci = run, manifest = pkg 
     if (url.endsWith('/package.json')) return JSON.stringify(manifest)
     if (url.endsWith('/scripts/verify-dsh.mjs')) return "const version = '" + host + "'"
     if (url.endsWith('.yml')) return [
-      'npm install @deepseek-ai/dsh@' + host, 'node scripts/verify-dsh.mjs', 'node scripts/stock-host.mjs',
+      ...hosts.map(v => 'npm install @deepseek-ai/dsh@' + v), 'node scripts/verify-dsh.mjs', 'node scripts/stock-host.mjs',
       'pnpm run test:stock', 'pnpm test:plugin', 'tests/dsh-adapter-loader.integration.spec.ts',
       'node scripts/verify-web.mjs',
     ].join('\n')
@@ -67,6 +67,27 @@ test('a tag inside the declared range still needs validation; one outside it is 
   const outside = await audit(fixture({ manifest: ranged, next: '0.3.1' }))
   assert.equal(outside.ok, false)
   assert.match(outside.report, /next outside declared range/)
+})
+
+test('several CI hosts count as tested, so latest and next may differ', async () => {
+  const both = ['0.3.0-rc.4', '0.3.0-rc.5']
+  const plugin = baseline('plugin', JSON.stringify(ranged), both.map(v => '@deepseek-ai/dsh@' + v).join('\n'))
+  assert.deepEqual(plugin.tested, both)
+  const runtime = { engines: { dsh: span } }
+  const { ok, report } = await audit(fixture({ manifest: ranged, hosts: [...both].reverse(), next: '0.3.0-rc.5' }))
+  assert.equal(report.match(/\(tested 0\.3\.0-rc\.4, 0\.3\.0-rc\.5\) \| \[CI\]\([^)]+\) \| pins and CI match/g).length, 5)
+  // The fixture serves one workflow to every repository; skills pin a single host, so they fail here.
+  assert.equal(report.match(/CI host differs from target/g).length, 2)
+  assert.equal(ok, false)
+  assert.doesNotThrow(() => baseline('runtime', JSON.stringify(runtime), both.map(v => '@deepseek-ai/dsh@' + v).join(' ')))
+  // The primary dev pin must be one of the hosts CI installs.
+  assert.throws(() => baseline('plugin', JSON.stringify(ranged), '@deepseek-ai/dsh@0.3.0-rc.5'), /CI host differs from target/)
+  // Every host must be admitted by the declared range.
+  assert.throws(() => baseline('plugin', JSON.stringify(ranged), '@deepseek-ai/dsh@0.3.0-rc.4 @deepseek-ai/dsh@0.3.1'),
+    /tested host outside declared range/)
+  // A skill pins exactly one host.
+  assert.throws(() => baseline('skill', "const version = '" + host + "'", both.map(v => '@deepseek-ai/dsh@' + v).join(' ')),
+    /CI host differs from target/)
 })
 
 test('declared ranges must be bounded and consistent', () => {
