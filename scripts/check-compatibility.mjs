@@ -72,37 +72,42 @@ export function tags(data) {
 }
 
 /**
- * Returns the DSH version CI actually tests (`tested`) and the range the project declares
- * to users (`range`). Peers carry the declared range; dev and runtime DSH dependencies,
- * CI hosts and skill pins carry the tested version, which must sit inside the range.
+ * Returns the DSH versions CI actually tests (`tested`, one or more) and the range the
+ * project declares to users (`range`). Peers carry the declared range. Dev and runtime
+ * DSH dependencies carry one primary version; every stock host CI installs counts as
+ * tested, and all of them must sit inside the range. Testing several hosts lets a
+ * project stay green while npm latest and next point at different releases.
  */
 export function baseline(kind, source, workflow) {
-  const hosts = [...workflow.matchAll(/@deepseek-ai\/dsh@([^\s'"]+)/g)].map(m => exact(m[1]))
-  let tested
+  const hosts = [...new Set([...workflow.matchAll(/@deepseek-ai\/dsh@([^\s'"]+)/g)].map(m => exact(m[1])))]
+  let primary
   let range
   if (kind === 'skill') {
-    tested = exact(source.match(/^const version = ['"]([^'"]+)['"]/m)?.[1])
-    range = declared(tested)
+    primary = exact(source.match(/^const version = ['"]([^'"]+)['"]/m)?.[1])
+    range = declared(primary)
   } else {
     const pkg = JSON.parse(source)
     range = declared(pkg.engines?.dsh)
-    tested = hosts[0] ?? pkg.devDependencies?.['@deepseek-ai/dsh'] ?? range.min
-    exact(tested)
+    primary = pkg.devDependencies?.['@deepseek-ai/dsh'] ?? hosts[0] ?? range.min
+    exact(primary)
     if (kind === 'plugin') {
       const isDsh = ([name]) => /^@deepseek-ai\/dsh(?:-|$)/.test(name)
-      for (const [key, expected] of [['peerDependencies', range.text], ['devDependencies', tested], ['dependencies', tested]]) {
+      for (const [key, expected] of [['peerDependencies', range.text], ['devDependencies', primary], ['dependencies', primary]]) {
         const entries = Object.entries(pkg[key] ?? {}).filter(isDsh)
         if (!entries.length && key !== 'dependencies') throw new Error('missing DSH ' + key)
         if (entries.some(([, spec]) => spec !== expected)) throw new Error('inconsistent DSH ' + key)
       }
-      if (!hosts.length && pkg.devDependencies['@deepseek-ai/dsh'] !== tested) {
+      if (!hosts.length && pkg.devDependencies['@deepseek-ai/dsh'] !== primary) {
         throw new Error('no pinned stock host')
       }
     }
   }
   if (kind !== 'plugin' && !hosts.length) throw new Error('missing stock host in CI')
-  if (hosts.some(host => host !== tested)) throw new Error('CI host differs from target')
-  if (!admits(range, tested)) throw new Error('tested host outside declared range')
+  if (kind === 'skill' ? hosts.some(host => host !== primary) : hosts.length && !hosts.includes(primary)) {
+    throw new Error('CI host differs from target')
+  }
+  const tested = (hosts.length ? hosts : [primary]).sort(compare)
+  if (!tested.every(version => admits(range, version))) throw new Error('tested host outside declared range')
   return { tested, range }
 }
 
@@ -132,10 +137,10 @@ export function resultFor(run, sha, { tested, range }, releases) {
   } else if (run.status !== 'completed' || run.conclusion !== 'success') {
     problems.push('CI pending or unsuccessful')
   }
-  // Any move of a tag away from the tested host still raises the alarm; the declared
+  // Any move of a tag away from the tested hosts still raises the alarm; the declared
   // range only tells whether users are already being refused meanwhile.
   for (const [tag, release] of Object.entries(releases)) {
-    if (release === tested) continue
+    if (tested.includes(release)) continue
     problems.push(tag + (admits(range, release) ? ' needs validation' : ' outside declared range'))
   }
   return problems
@@ -157,7 +162,8 @@ async function inspect([repo, file, kind, step], releases, get) {
   const target = baseline(kind, source, active)
   const run = JSON.parse(ci).workflow_runs?.[0]
   const problems = resultFor(run, sha, target, releases)
-  const version = target.range.text === target.tested ? target.tested : target.range.text + ' (tested ' + target.tested + ')'
+  const only = target.tested.length === 1 && target.tested[0]
+  const version = target.range.text === only ? only : target.range.text + ' (tested ' + target.tested.join(', ') + ')'
   const link = Number.isSafeInteger(run?.id) ? '[CI](' + web + '/actions/runs/' + run.id + ')' : '—'
   return {
     ok: !problems.length,
